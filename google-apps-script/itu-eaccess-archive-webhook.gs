@@ -12,7 +12,7 @@ function onEdit(e) {
   if (col !== 1 && col !== 2) {
     var editedValue = e.range.getValue();
     if (editedValue && typeof editedValue === "string") {
-      e.range.setValue(editedValue.toUpperCase());
+      e.range.setValue(safeCellText(editedValue.toUpperCase()));
     }
   }
 
@@ -31,7 +31,7 @@ function onFormSubmit(e) {
     var cell = sheet.getRange(row, col);
     var value = cell.getValue();
     if (value && typeof value === "string") {
-      cell.setValue(value.toUpperCase());
+      cell.setValue(safeCellText(value.toUpperCase()));
     }
   }
 
@@ -50,6 +50,12 @@ function doPost(e) {
     }
 
     var payload = JSON.parse((e.postData && e.postData.contents) || "{}");
+    var action = String(payload.action || "").trim();
+
+    if (action === "notifyPendingUser") {
+      return notifyPendingUser(payload);
+    }
+
     var sourceSheetName = String(payload.sheetName || "").trim();
     var values = Array.isArray(payload.values) ? payload.values : null;
 
@@ -72,7 +78,7 @@ function doPost(e) {
       });
     }
 
-    var rowValues = buildRawResponseRow(sourceSheetName, values);
+    var rowValues = buildRawResponseRow(sourceSheetName, values).map(safeCellText);
     sheet.appendRow(rowValues);
 
     var row = sheet.getLastRow();
@@ -107,6 +113,47 @@ function buildRawResponseRow(sourceSheetName, values) {
   }
 
   throw new Error("Invalid sheetName");
+}
+
+function notifyPendingUser(payload) {
+  var adminEmail = PropertiesService
+    .getScriptProperties()
+    .getProperty("ITU_EACCESS_ADMIN_EMAIL") || "itumelaka@gmail.com";
+
+  var displayName = String(payload.displayName || "Pengguna baharu").trim();
+  var email = String(payload.email || "").trim();
+  var createdAt = String(payload.createdAt || "").trim();
+  var adminUrl = String(payload.adminUrl || "").trim();
+
+  if (!email || !adminUrl) {
+    return jsonResponse({ ok: false, error: "Missing pending user notification details" });
+  }
+
+  var subject = "[ITU eAccess] Akaun baharu menunggu kelulusan";
+  var body = [
+    "Akaun baharu sedang menunggu kelulusan admin.",
+    "",
+    "Nama: " + displayName,
+    "Email: " + email,
+    "Masa daftar/login: " + createdAt,
+    "",
+    "Buka dashboard pengguna untuk luluskan atau tolak akaun:",
+    adminUrl,
+    "",
+    "Email ini dijana secara automatik oleh ITU eAccess.",
+  ].join("\n");
+
+  MailApp.sendEmail({
+    to: adminEmail,
+    subject: subject,
+    body: body,
+  });
+
+  return jsonResponse({
+    ok: true,
+    action: "notifyPendingUser",
+    sentTo: adminEmail,
+  });
 }
 
 function buildStaffRawRow(values) {
@@ -162,6 +209,14 @@ function buildTetamuRawRow(values) {
   ];
 }
 
+// Teks yang bermula dengan = + - @ boleh dijalankan sebagai formula oleh Sheet.
+// Tanda ' di depan memaksa Sheet simpan sebagai teks biasa (tidak dipaparkan).
+// getValue() membuang tanda itu, jadi semua tulisan semula mesti lalu sini juga.
+function safeCellText(value) {
+  if (typeof value !== "string") return value;
+  return /^\s*[=+\-@]/.test(value) ? "'" + value : value;
+}
+
 function jsonResponse(payload) {
   return ContentService
     .createTextOutput(JSON.stringify(payload))
@@ -172,13 +227,22 @@ function formatArchiveRow(sheet, row, colCount) {
   var range = sheet.getRange(row, 1, 1, colCount);
   var values = range.getValues()[0].map(function(value, index) {
     // Jangan uppercase timestamp dan email
-    if (index === 0 || index === 1) return value;
-    if (value && typeof value === "string") return value.toUpperCase();
+    if (index === 0 || index === 1) return safeCellText(value);
+    if (value && typeof value === "string") return safeCellText(value.toUpperCase());
     return value;
   });
 
   range.setValues([values]);
   range.setBorder(true, true, true, true, true, true);
+}
+
+function testNotifyPendingUser() {
+  return notifyPendingUser({
+    displayName: "TEST EMAIL ITU EACCESS",
+    email: "test-notification@itu.local",
+    createdAt: "15-07-2026 15:30:00",
+    adminUrl: "https://itu-access.itumelaka.workers.dev/admin/users"
+  });
 }
 
 function addRowBorder(sheet, row) {
