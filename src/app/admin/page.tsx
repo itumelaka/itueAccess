@@ -1,6 +1,7 @@
 import Link from "next/link";
 
-import { checkOutUser } from "@/features/admin/admin-actions";
+import { checkOutUser, retryArchiveSyncs } from "@/features/admin/admin-actions";
+import { unsentArchiveFilter } from "@/features/admin/archive-retry-filter";
 import { summarizeDashboard } from "@/features/admin/dashboard-queries";
 import { requireProfile } from "@/features/auth/require-profile";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -51,7 +52,8 @@ export default async function AdminDashboardPage() {
   const now = new Date();
   const thirtyDaysAgo = new Date(now.getTime() - 30 * 86_400_000).toISOString();
 
-  const [openResult, activityResult, profilesResult, locationsResult, pendingResult] =
+  const [openResult, activityResult, profilesResult, locationsResult, pendingResult, archiveResult] =
+   
     await Promise.all([
       supabase
         .from("visits")
@@ -73,6 +75,10 @@ export default async function AdminDashboardPage() {
         .from("profiles")
         .select("id", { count: "exact", head: true })
         .eq("status", "PENDING"),
+      supabase
+        .from("visit_archive_syncs")
+        .select("visit_id", { count: "exact", head: true })
+        .or(unsentArchiveFilter(now)),
     ]);
 
   const summary = summarizeDashboard({
@@ -82,6 +88,8 @@ export default async function AdminDashboardPage() {
     locations: locationsResult.data ?? [],
     now,
   });
+
+  const unsentArchives = archiveResult.count ?? 0;
 
   const cards = [
     ["Dalam bilik", summary.inside, "live"],
@@ -117,6 +125,21 @@ export default async function AdminDashboardPage() {
           </article>
         ))}
       </section>
+
+      {unsentArchives > 0 ? (
+        <section className="admin-panel" role="alert">
+          <div className="panel-heading">
+            <div>
+              <p className="admin-kicker">Arkib Google Sheet</p>
+              <h2>{unsentArchives} rekod belum disahkan masuk Sheet</h2>
+            </div>
+            <form action={retryArchiveSyncs}>
+              <button className="admin-secondary" type="submit">Hantar semula</button>
+            </form>
+          </div>
+          <p>Semak Sheet dahulu: rekod yang terputus di tengah jalan mungkin sudah masuk. Maksimum 10 rekod setiap kali.</p>
+        </section>
+      ) : null}
 
       <section className="admin-panel">
         <div className="panel-heading">

@@ -7,10 +7,8 @@ import {
   GUEST_SESSION_COOKIE,
   hashGuestSessionToken,
 } from "@/features/guests/self-service";
-import {
-  archiveGuestMovement,
-  syncArchivePayload,
-} from "@/features/spreadsheet/archive-sync";
+import { deliverArchive } from "@/features/spreadsheet/archive-delivery";
+import { archiveGuestMovement } from "@/features/spreadsheet/archive-sync";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export async function POST() {
@@ -41,7 +39,9 @@ export async function POST() {
     }
 
     if (visit.check_out_request_id === requestId) {
-      await syncArchivePayload(
+      await deliverArchive(
+        visit.id,
+        "KELUAR",
         archiveGuestMovement({
           status: "KELUAR",
           occurredAt: visit.check_out_at ?? visit.check_in_at,

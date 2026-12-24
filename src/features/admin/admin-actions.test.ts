@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => {
   const update = vi.fn(() => ({ eq }));
   const from = vi.fn(() => ({ update }));
   const createSupabaseServerClient = vi.fn().mockResolvedValue({ from });
-  const syncArchivePayload = vi.fn().mockResolvedValue({ ok: true });
+  const deliverArchive = vi.fn().mockResolvedValue({ ok: true });
   const archiveUserMovement = vi.fn(() => ({ sheetName: "STAFF", values: [] }));
   const archiveGuestMovement = vi.fn(() => ({ sheetName: "TETAMU", values: [] }));
 
@@ -21,7 +21,7 @@ const mocks = vi.hoisted(() => {
     from,
     requireProfile,
     revalidatePath,
-    syncArchivePayload,
+    deliverArchive,
     update,
   };
 });
@@ -32,14 +32,19 @@ vi.mock("@/lib/supabase/server", () => ({ createSupabaseServerClient: mocks.crea
 vi.mock("@/features/spreadsheet/archive-sync", () => ({
   archiveGuestMovement: mocks.archiveGuestMovement,
   archiveUserMovement: mocks.archiveUserMovement,
-  syncArchivePayload: mocks.syncArchivePayload,
+}));
+vi.mock("@/features/spreadsheet/archive-delivery", () => ({
+  deliverArchive: mocks.deliverArchive,
+  retryArchive: vi.fn(),
 }));
 
 import {
   approveUser,
   checkOutGuest,
   checkOutUser,
+  demoteAdmin,
   rejectUser,
+  setUserStatus,
   updateUserCategory,
 } from "./admin-actions";
 
@@ -155,7 +160,7 @@ describe("checkOutUser", () => {
       category: "STAFF",
       locationName: "Bilik Server",
     });
-    expect(mocks.syncArchivePayload).toHaveBeenCalledWith({
+    expect(mocks.deliverArchive).toHaveBeenCalledWith("visit-1", "KELUAR", {
       sheetName: "STAFF",
       values: [],
     });
@@ -196,11 +201,32 @@ describe("checkOutGuest", () => {
       organization: "Jabatan ITU",
       purpose: "Mesyuarat",
     });
-    expect(mocks.syncArchivePayload).toHaveBeenCalledWith({
+    expect(mocks.deliverArchive).toHaveBeenCalledWith("guest-visit-1", "KELUAR", {
       sheetName: "TETAMU",
       values: [],
     });
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin/guests");
     expect(mocks.revalidatePath).toHaveBeenCalledWith("/admin");
+  });
+});
+
+describe("admin role safety", () => {
+  it("demotes another admin to a normal user", async () => {
+    const formData = new FormData();
+    formData.set("profileId", "admin-2");
+    await demoteAdmin(formData);
+    expect(mocks.update).toHaveBeenLastCalledWith({ role: "USER" });
+    expect(mocks.eq).toHaveBeenLastCalledWith("id", "admin-2");
+  });
+
+  it("stops an admin from demoting or suspending themselves", async () => {
+    mocks.update.mockClear();
+    const formData = new FormData();
+    formData.set("profileId", "admin-1");
+    formData.set("status", "SUSPENDED");
+    await expect(demoteAdmin(formData)).rejects.toThrow("sendiri");
+    await expect(setUserStatus(formData)).rejects.toThrow("sendiri");
+    await expect(rejectUser(formData)).rejects.toThrow("sendiri");
+    expect(mocks.update).not.toHaveBeenCalled();
   });
 });

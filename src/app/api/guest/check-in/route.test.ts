@@ -4,19 +4,11 @@ const mocks = vi.hoisted(() => {
   const verifyTurnstile = vi.fn();
   const createGuestSessionToken = vi.fn(() => "opaque-session-token");
   const hashGuestSessionToken = vi.fn(() => "hashed-session-token");
-  const syncArchivePayload = vi.fn().mockResolvedValue({ ok: true });
+  const deliverArchive = vi.fn().mockResolvedValue({ ok: true });
   const archiveGuestMovement = vi.fn(() => ({
     sheetName: "TETAMU",
     values: [],
   }));
-  const previousVisit = vi.fn();
-  const visitQuery = {
-    select: vi.fn(),
-    eq: vi.fn(),
-    maybeSingle: previousVisit,
-  };
-  visitQuery.select.mockReturnValue(visitQuery);
-  visitQuery.eq.mockReturnValue(visitQuery);
   const locationSingle = vi.fn();
   const locationQuery = {
     select: vi.fn(),
@@ -26,9 +18,7 @@ const mocks = vi.hoisted(() => {
   locationQuery.select.mockReturnValue(locationQuery);
   locationQuery.eq.mockReturnValue(locationQuery);
   const rpc = vi.fn();
-  const from = vi.fn((table: string) =>
-    table === "visits" ? visitQuery : locationQuery,
-  );
+  const from = vi.fn(() => locationQuery);
   const createSupabaseAdminClient = vi.fn(() => ({ from, rpc }));
 
   return {
@@ -39,11 +29,9 @@ const mocks = vi.hoisted(() => {
     hashGuestSessionToken,
     locationQuery,
     locationSingle,
-    previousVisit,
     rpc,
-    syncArchivePayload,
+    deliverArchive,
     verifyTurnstile,
-    visitQuery,
   };
 });
 
@@ -60,7 +48,10 @@ vi.mock("@/features/guests/self-service", async (importOriginal) => {
 
 vi.mock("@/features/spreadsheet/archive-sync", () => ({
   archiveGuestMovement: mocks.archiveGuestMovement,
-  syncArchivePayload: mocks.syncArchivePayload,
+}));
+vi.mock("@/features/spreadsheet/archive-delivery", () => ({
+  deliverArchive: mocks.deliverArchive,
+  retryArchive: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -92,13 +83,9 @@ const validBody = {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.visitQuery.select.mockReturnValue(mocks.visitQuery);
-  mocks.visitQuery.eq.mockReturnValue(mocks.visitQuery);
   mocks.locationQuery.select.mockReturnValue(mocks.locationQuery);
   mocks.locationQuery.eq.mockReturnValue(mocks.locationQuery);
-  mocks.from.mockImplementation((table: string) =>
-    table === "visits" ? mocks.visitQuery : mocks.locationQuery,
-  );
+  mocks.from.mockImplementation(() => mocks.locationQuery);
   mocks.createSupabaseAdminClient.mockImplementation(() => ({
     from: mocks.from,
     rpc: mocks.rpc,
@@ -133,7 +120,6 @@ describe("POST /api/guest/check-in", () => {
 
   it("returns safe visit data and keeps the checkout token in an HttpOnly cookie", async () => {
     mocks.verifyTurnstile.mockResolvedValue({ ok: true });
-    mocks.previousVisit.mockResolvedValue({ data: null });
     mocks.rpc.mockResolvedValue({
       data: {
         id: "visit-1",
@@ -176,6 +162,6 @@ describe("POST /api/guest/check-in", () => {
       p_token_hash: "hashed-session-token",
       p_request_id: validBody.requestId,
     });
-    expect(mocks.syncArchivePayload).toHaveBeenCalledOnce();
+    expect(mocks.deliverArchive).toHaveBeenCalledOnce();
   });
 });

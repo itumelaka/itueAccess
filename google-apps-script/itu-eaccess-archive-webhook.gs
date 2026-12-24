@@ -43,13 +43,18 @@ function doPost(e) {
     var expectedSecret = PropertiesService
       .getScriptProperties()
       .getProperty("ITU_EACCESS_SYNC_SECRET");
-    var providedSecret = (e.parameter && e.parameter.secret) || "";
+    var payload = JSON.parse((e.postData && e.postData.contents) || "{}");
+
+    // Secret dibaca dari body. ?secret= masih diterima untuk aplikasi versi lama;
+    // buang bahagian e.parameter selepas aplikasi baharu live.
+    var providedSecret = String(
+      payload.secret || (e.parameter && e.parameter.secret) || ""
+    );
 
     if (!expectedSecret || providedSecret !== expectedSecret) {
       return jsonResponse({ ok: false, error: "Unauthorized" });
     }
 
-    var payload = JSON.parse((e.postData && e.postData.contents) || "{}");
     var action = String(payload.action || "").trim();
 
     if (action === "notifyPendingUser") {
@@ -79,10 +84,19 @@ function doPost(e) {
     }
 
     var rowValues = buildRawResponseRow(sourceSheetName, values).map(safeCellText);
-    sheet.appendRow(rowValues);
 
-    var row = sheet.getLastRow();
-    formatArchiveRow(sheet, row, rowValues.length);
+    // Kunci supaya dua rekod serentak tidak memformat baris yang salah.
+    var lock = LockService.getScriptLock();
+    lock.waitLock(20000);
+    var row;
+    try {
+      sheet.appendRow(rowValues);
+      row = sheet.getLastRow();
+      formatArchiveRow(sheet, row, rowValues.length);
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
+    }
 
     return jsonResponse({
       ok: true,

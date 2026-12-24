@@ -76,7 +76,7 @@ describe("syncPendingApprovalNotification", () => {
     ).resolves.toEqual({ ok: true });
 
     expect(fetchImpl).toHaveBeenCalledWith(
-      "https://script.example/exec?secret=secret",
+      "https://script.example/exec",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -86,6 +86,7 @@ describe("syncPendingApprovalNotification", () => {
           createdAt: "15-07-2026 12:00:00",
           displayName: "Pengguna Test",
           email: "test@example.com",
+          secret: "secret",
         }),
       },
     );

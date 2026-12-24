@@ -4,13 +4,19 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 
 import { requireProfile } from "@/features/auth/require-profile";
+import { resolveArchiveCategory } from "@/features/spreadsheet/archive-category";
+import {
+  type ArchiveMovement,
+  deliverArchive,
+  retryArchive,
+} from "@/features/spreadsheet/archive-delivery";
 import {
   archiveGuestMovement,
   archiveUserMovement,
-  syncArchivePayload,
 } from "@/features/spreadsheet/archive-sync";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
+import { unsentArchiveFilter } from "./archive-retry-filter";
 import {
   parseGuestRegistration,
   parseUserApproval,
@@ -27,11 +33,20 @@ async function adminClient() {
   return createSupabaseServerClient();
 }
 
+async function adminClientForOtherUser(profileId: string) {
+  const { profile } = await requireProfile("ADMIN");
+  if (profile.id === profileId) {
+    throw new Error("Admin tidak boleh mengubah peranan atau status sendiri");
+  }
+  return createSupabaseServerClient();
+}
+
 function ensureSuccess(error: { message: string } | null) {
   if (error) throw new Error(error.message);
 }
 
 type GuestVisitRow = {
+  id: string;
   check_in_at: string;
   check_out_at: string | null;
   guest_name: string | null;
@@ -46,7 +61,9 @@ async function syncGuestVisitArchive(input: {
 }) {
   if (!input.visit) return;
 
-  await syncArchivePayload(
+  await deliverArchive(
+    input.visit.id,
+    input.status,
     archiveGuestMovement({
       status: input.status,
       occurredAt:
@@ -83,7 +100,7 @@ export async function approveUser(formData: FormData) {
 export async function rejectUser(formData: FormData) {
   const profileId = text(formData, "profileId");
   if (!profileId) throw new Error("Pengguna tidak sah");
-  const supabase = await adminClient();
+  const supabase = await adminClientForOtherUser(profileId);
   const { error } = await supabase
     .from("profiles")
     .update({ status: "SUSPENDED" })
@@ -98,7 +115,7 @@ export async function setUserStatus(formData: FormData) {
   if (!profileId || !["ACTIVE", "SUSPENDED"].includes(status)) {
     throw new Error("Status pengguna tidak sah");
   }
-  const supabase = await adminClient();
+  const supabase = await adminClientForOtherUser(profileId);
   const { error } = await supabase
     .from("profiles")
     .update({ status: status as "ACTIVE" | "SUSPENDED" })
@@ -137,6 +154,18 @@ export async function promoteUser(formData: FormData) {
   const { error } = await supabase
     .from("profiles")
     .update({ role: "ADMIN", status: "ACTIVE" })
+    .eq("id", profileId);
+  ensureSuccess(error);
+  revalidatePath("/admin/users");
+}
+
+export async function demoteAdmin(formData: FormData) {
+  const profileId = text(formData, "profileId");
+  if (!profileId) throw new Error("Pengguna tidak sah");
+  const supabase = await adminClientForOtherUser(profileId);
+  const { error } = await supabase
+    .from("profiles")
+    .update({ role: "USER" })
     .eq("id", profileId);
   ensureSuccess(error);
   revalidatePath("/admin/users");
@@ -232,7 +261,7 @@ export async function checkOutUser(formData: FormData) {
   const { data: visit, error: readError } = await supabase
     .from("visits")
     .select(
-      "check_in_at, check_out_at, locations(name), profiles!visits_profile_id_fkey(email, display_name, category)",
+      "check_in_at, check_out_at, locations(name), profiles!visits_profile_id_fkey(email, display_name, category, role)",
     )
     .eq("id", checkedOutVisit.id)
     .single();
@@ -245,13 +274,18 @@ export async function checkOutUser(formData: FormData) {
     const visitLocation = Array.isArray(visit.locations)
       ? visit.locations[0]
       : visit.locations;
-    await syncArchivePayload(
+    await deliverArchive(
+      checkedOutVisit.id,
+      "KELUAR",
       archiveUserMovement({
         status: "KELUAR",
         occurredAt: visit.check_out_at ?? visit.check_in_at,
         email: visitProfile?.email ?? "",
         displayName: visitProfile?.display_name ?? "",
-        category: visitProfile?.category ?? null,
+        category: resolveArchiveCategory({
+          visitCategory: visitProfile?.category,
+          profileRole: visitProfile?.role,
+        }),
         locationName: visitLocation?.name ?? "",
       }),
     );
@@ -259,4 +293,56 @@ export async function checkOutUser(formData: FormData) {
 
   revalidatePath("/admin");
   revalidatePath("/admin/history");
+}
+
+const ARCHIVE_RETRY_BATCH = 10;
+
+export async function retryArchiveSyncs() {
+  const supabase = await adminClient();
+  const { data: rows, error } = await supabase
+    .from("visit_archive_syncs")
+    .select(
+      "visit_id, movement, updated_at, visits!inner(person_type, check_in_at, check_out_at, guest_name, guest_organization, guest_purpose, locations(name), owner:profiles!visits_profile_id_fkey(email, display_name, category, role), recorder:profiles!visits_recorded_by_fkey(email))",
+    )
+    .or(unsentArchiveFilter())
+    .order("updated_at")
+    .limit(ARCHIVE_RETRY_BATCH);
+  ensureSuccess(error);
+
+  for (const row of rows ?? []) {
+    const visit = row.visits;
+    const movement = row.movement as ArchiveMovement;
+    const occurredAt = movement === "KELUAR" ? visit.check_out_at : visit.check_in_at;
+    if (!occurredAt) continue;
+
+    const payload =
+      visit.person_type === "GUEST"
+        ? archiveGuestMovement({
+            status: movement,
+            occurredAt,
+            recorderEmail: visit.recorder?.email ?? "",
+            guestName: visit.guest_name,
+            organization: visit.guest_organization,
+            purpose: visit.guest_purpose,
+          })
+        : archiveUserMovement({
+            status: movement,
+            occurredAt,
+            email: visit.owner?.email ?? "",
+            displayName: visit.owner?.display_name ?? "",
+            category: resolveArchiveCategory({
+              visitCategory: visit.owner?.category,
+              profileRole: visit.owner?.role,
+            }),
+            locationName: visit.locations?.name ?? "",
+          });
+    if (!payload) continue;
+
+    await retryArchive(
+      { visitId: row.visit_id, movement, updatedAt: row.updated_at },
+      payload,
+    );
+  }
+
+  revalidatePath("/admin");
 }

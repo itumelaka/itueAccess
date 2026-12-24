@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => {
   const hashGuestSessionToken = vi.fn(() => "hashed-session-token");
   const rpc = vi.fn();
   const createSupabaseAdminClient = vi.fn(() => ({ rpc }));
-  const syncArchivePayload = vi.fn().mockResolvedValue({ ok: true });
+  const deliverArchive = vi.fn().mockResolvedValue({ ok: true });
   const archiveGuestMovement = vi.fn(() => ({
     sheetName: "TETAMU",
     values: [],
@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
     getCookie,
     hashGuestSessionToken,
     rpc,
-    syncArchivePayload,
+    deliverArchive,
   };
 });
 
@@ -36,7 +36,10 @@ vi.mock("@/features/guests/self-service", async (importOriginal) => {
 
 vi.mock("@/features/spreadsheet/archive-sync", () => ({
   archiveGuestMovement: mocks.archiveGuestMovement,
-  syncArchivePayload: mocks.syncArchivePayload,
+}));
+vi.mock("@/features/spreadsheet/archive-delivery", () => ({
+  deliverArchive: mocks.deliverArchive,
+  retryArchive: vi.fn(),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -100,7 +103,7 @@ describe("POST /api/guest/check-out", () => {
       p_token_hash: "hashed-session-token",
       p_request_id: expect.any(String),
     });
-    expect(mocks.syncArchivePayload).toHaveBeenCalledOnce();
+    expect(mocks.deliverArchive).toHaveBeenCalledOnce();
     expect(response.headers.get("set-cookie")).toContain("HttpOnly");
     expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
   });
@@ -118,6 +121,6 @@ describe("POST /api/guest/check-out", () => {
     const response = await POST();
 
     expect(response.status).toBe(200);
-    expect(mocks.syncArchivePayload).not.toHaveBeenCalled();
+    expect(mocks.deliverArchive).not.toHaveBeenCalled();
   });
 });
