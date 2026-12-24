@@ -11,7 +11,5 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
 
-# Versi minimum selamat untuk dependency tidak langsung (security advisory).
-overrides:
-  vite@7: ^7.3.8
-  terser@5: ^5.51.3
+# Jangan pasang pakej yang baru terbit kurang 3 hari (perlindungan supply chain).
+minimumReleaseAge: 4320
