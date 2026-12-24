@@ -256,6 +256,41 @@ export type Database = {
         }
         Relationships: []
       }
+      visit_archive_syncs: {
+        Row: {
+          created_at: string
+          last_error: string | null
+          movement: string
+          state: string
+          updated_at: string
+          visit_id: string
+        }
+        Insert: {
+          created_at?: string
+          last_error?: string | null
+          movement: string
+          state?: string
+          updated_at?: string
+          visit_id: string
+        }
+        Update: {
+          created_at?: string
+          last_error?: string | null
+          movement?: string
+          state?: string
+          updated_at?: string
+          visit_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visit_archive_syncs_visit_id_fkey"
+            columns: ["visit_id"]
+            isOneToOne: false
+            referencedRelation: "visits"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       visits: {
         Row: {
           check_in_at: string

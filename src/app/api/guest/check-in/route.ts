@@ -8,10 +8,8 @@ import {
   hashGuestSessionToken,
   verifyTurnstile,
 } from "@/features/guests/self-service";
-import {
-  archiveGuestMovement,
-  syncArchivePayload,
-} from "@/features/spreadsheet/archive-sync";
+import { deliverArchive } from "@/features/spreadsheet/archive-delivery";
+import { archiveGuestMovement } from "@/features/spreadsheet/archive-sync";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 
 export async function POST(request: Request) {
@@ -41,13 +39,6 @@ export async function POST(request: Request) {
     const token = createGuestSessionToken();
     const tokenHash = hashGuestSessionToken(token);
     const supabase = createSupabaseAdminClient();
-    const { data: previousVisit } = await supabase
-      .from("visits")
-      .select("id")
-      .eq("check_in_request_id", parsed.data.requestId)
-      .eq("person_type", "GUEST")
-      .eq("source", "SELF_SERVICE")
-      .maybeSingle();
     const { data: visit, error } = await supabase.rpc(
       "register_guest_self_service",
       {
@@ -74,18 +65,19 @@ export async function POST(request: Request) {
       .eq("id", visit.location_id)
       .single();
 
-    if (!previousVisit) {
-      await syncArchivePayload(
-        archiveGuestMovement({
-          status: "MASUK",
-          occurredAt: visit.check_in_at,
-          recorderEmail: "",
-          guestName: visit.guest_name,
-          organization: visit.guest_organization,
-          purpose: visit.guest_purpose,
-        }),
-      );
-    }
+    // deliverArchive menapis sendiri permintaan ulangan untuk lawatan yang sama.
+    await deliverArchive(
+      visit.id,
+      "MASUK",
+      archiveGuestMovement({
+        status: "MASUK",
+        occurredAt: visit.check_in_at,
+        recorderEmail: "",
+        guestName: visit.guest_name,
+        organization: visit.guest_organization,
+        purpose: visit.guest_purpose,
+      }),
+    );
 
     const response = NextResponse.json({
       ok: true,

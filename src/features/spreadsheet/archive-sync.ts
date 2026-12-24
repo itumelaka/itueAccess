@@ -1,5 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
+import { postToAppsScript } from "@/features/spreadsheet/apps-script-webhook";
+
 type ArchiveStatus = "MASUK" | "KELUAR";
 type UserCategory = "STAFF" | "PELATIH";
 type ArchiveSheetName = "STAFF" | "STUDENT" | "TETAMU";
@@ -144,36 +146,5 @@ export async function syncArchivePayload(
     };
   }
 
-  try {
-    const response = await fetchImpl(`${url}?secret=${encodeURIComponent(secret)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        message: `Spreadsheet archive sync failed: ${response.status}`,
-      };
-    }
-
-    const data = await response.json().catch(() => null);
-    if (data && data.ok === false) {
-      return {
-        ok: false,
-        message: String(data.error ?? "Spreadsheet archive sync failed"),
-      };
-    }
-
-    return { ok: true };
-  } catch (error) {
-    return {
-      ok: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Spreadsheet archive sync failed",
-    };
-  }
+  return postToAppsScript({ url, secret }, payload, "Spreadsheet archive sync", fetchImpl);
 }

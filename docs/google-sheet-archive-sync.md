@@ -170,9 +170,9 @@ Ganti URL dan secret dengan nilai sebenar di komputer sendiri. Jangan commit.
 ```powershell
 $webAppUrl = "PASTE_APPS_SCRIPT_WEB_APP_URL"
 $secret = "PASTE_SECRET"
-$uri = "$($webAppUrl)?secret=$secret"
 
 $body = @{
+  secret = $secret
   sheetName = "STAFF"
   values = @(
     "15-07-2026 09:10:03",
@@ -184,7 +184,7 @@ $body = @{
   )
 } | ConvertTo-Json
 
-Invoke-RestMethod -Uri $uri -Method Post -ContentType "application/json" -Body $body
+Invoke-RestMethod -Uri $webAppUrl -Method Post -ContentType "application/json" -Body $body
 ```
 
 Expected response:
@@ -197,6 +197,10 @@ appendedColumns : 11
 ```
 
 Kemudian semak row baru di `Form responses 1`.
+
+## Status penghantaran
+
+Setiap pergerakan direkod dalam `visit_archive_syncs` (`PENDING`, `SYNCED`, `FAILED`), jadi permintaan ulangan tidak menghasilkan baris berganda. Rekod yang gagal muncul pada dashboard admin dengan butang **Hantar semula**. Semak Sheet dahulu, kerana permintaan yang terputus mungkin sudah masuk.
 
 ## Troubleshooting
 

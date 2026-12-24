@@ -1,12 +1,16 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse } from "next/server";
 
 import { requireProfile } from "@/features/auth/require-profile";
 import { resolveArchiveCategory } from "@/features/spreadsheet/archive-category";
 import {
+  type ArchiveMovement,
+  deliverArchive,
+} from "@/features/spreadsheet/archive-delivery";
+import {
   type ArchivePayload,
   archiveUserMovement,
-  syncArchivePayload,
 } from "@/features/spreadsheet/archive-sync";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -15,14 +19,20 @@ type ArchiveVisitRequest = {
   status?: "MASUK" | "KELUAR";
 };
 
-function syncAfterResponse(payload: ArchivePayload | null) {
+async function syncAfterResponse(
+  visitId: string,
+  movement: ArchiveMovement,
+  payload: ArchivePayload | null,
+) {
   if (!payload) return;
+
+  const delivery = deliverArchive(visitId, movement, payload);
 
   try {
     const { ctx } = getCloudflareContext({ async: false });
-    ctx.waitUntil(syncArchivePayload(payload));
+    ctx.waitUntil(delivery);
   } catch {
-    void syncArchivePayload(payload);
+    await delivery;
   }
 }
 
@@ -56,9 +66,16 @@ export async function POST(request: Request) {
       );
     }
 
+    if (status === "KELUAR" && !visit.check_out_at) {
+      return NextResponse.json(
+        { ok: false, error: "Visit is still open" },
+        { status: 409 },
+      );
+    }
+
     const occurredAt =
-      status === "KELUAR"
-        ? (visit.check_out_at ?? visit.check_in_at)
+      status === "KELUAR" && visit.check_out_at
+        ? visit.check_out_at
         : visit.check_in_at;
     const visitProfile = Array.isArray(visit.profiles)
       ? visit.profiles[0]
@@ -79,13 +96,17 @@ export async function POST(request: Request) {
       }),
       locationName: visitLocation?.name ?? "",
     });
-    syncAfterResponse(payload);
+    await syncAfterResponse(visit.id, status, payload);
 
     return NextResponse.json({ ok: true, queued: Boolean(payload) });
   } catch (error) {
-    return NextResponse.json({
-      ok: false,
-      error: error instanceof Error ? error.message : "Archive sync failed",
+    unstable_rethrow(error);
+    console.error("Archive request failed", {
+      message: error instanceof Error ? error.message : "Unknown error",
     });
+    return NextResponse.json(
+      { ok: false, error: "Archive sync failed" },
+      { status: 500 },
+    );
   }
 }

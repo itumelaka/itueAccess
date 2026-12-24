@@ -129,11 +129,11 @@ describe("syncArchivePayload", () => {
     ).resolves.toEqual({ ok: true });
 
     expect(fetchImpl).toHaveBeenCalledWith(
-      "https://script.example/exec?secret=secret",
+      "https://script.example/exec",
       {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sheetName: "STAFF", values: ["x"] }),
+        body: JSON.stringify({ sheetName: "STAFF", values: ["x"], secret: "secret" }),
       },
     );
   });
@@ -158,8 +158,37 @@ describe("syncArchivePayload", () => {
     ).resolves.toEqual({ ok: true });
 
     expect(fetchImpl).toHaveBeenCalledWith(
-      "https://script.example/exec?secret=worker-secret",
-      expect.any(Object),
+      "https://script.example/exec",
+      expect.objectContaining({ body: expect.stringContaining("worker-secret") }),
     );
+  });
+
+  it("falls back to the query secret only while the old Apps Script is live", async () => {
+    vi.stubEnv("SPREADSHEET_ARCHIVE_WEBHOOK_URL", "https://script.example/exec");
+    vi.stubEnv("SPREADSHEET_ARCHIVE_SECRET", "secret");
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: false, error: "Unauthorized" }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
+
+    await expect(syncArchivePayload(
+      { sheetName: "STAFF", values: ["x"] },
+      fetchImpl as unknown as typeof fetch,
+    )).resolves.toEqual({ ok: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(fetchImpl.mock.calls[1][0]).toBe("https://script.example/exec?secret=secret");
+  });
+
+  it("does not resend after any other failure", async () => {
+    vi.stubEnv("SPREADSHEET_ARCHIVE_WEBHOOK_URL", "https://script.example/exec");
+    vi.stubEnv("SPREADSHEET_ARCHIVE_SECRET", "secret");
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: false, error: "Sheet not found" }),
+    });
+    await expect(syncArchivePayload(
+      { sheetName: "STAFF", values: ["x"] },
+      fetchImpl as unknown as typeof fetch,
+    )).resolves.toEqual({ ok: false, message: "Sheet not found" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 });

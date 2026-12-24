@@ -130,4 +130,5 @@ Local deploy dari Windows pernah terkena isu permission OpenNext. Jika mahu loca
 - [Project overview](docs/project-overview.md)
 - [Google Sheet archive sync](docs/google-sheet-archive-sync.md)
 - [Admin operations runbook](docs/runbooks/admin-operations.md)
+- [Security hardening rollout](docs/runbooks/security-hardening-rollout.md)
 - [Backup restore runbook](docs/runbooks/backup-restore.md)

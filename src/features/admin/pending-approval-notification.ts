@@ -1,5 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
+import { postToAppsScript } from "@/features/spreadsheet/apps-script-webhook";
+
 export type PendingApprovalNotificationInput = {
   adminUrl: string;
   createdAt: string;
@@ -84,36 +86,5 @@ export async function syncPendingApprovalNotification(
 
   const payload = buildPendingApprovalNotificationPayload(input);
 
-  try {
-    const response = await fetchImpl(`${url}?secret=${encodeURIComponent(secret)}`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        message: `Pending approval notification failed: ${response.status}`,
-      };
-    }
-
-    const data = await response.json().catch(() => null);
-    if (data && data.ok === false) {
-      return {
-        ok: false,
-        message: String(data.error ?? "Pending approval notification failed"),
-      };
-    }
-
-    return { ok: true };
-  } catch (error) {
-    return {
-      ok: false,
-      message:
-        error instanceof Error
-          ? error.message
-          : "Pending approval notification failed",
-    };
-  }
+  return postToAppsScript({ url, secret }, payload, "Pending approval notification", fetchImpl);
 }

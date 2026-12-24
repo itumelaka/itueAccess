@@ -10,3 +10,6 @@ allowBuilds:
   workerd: true
   sharp: true
   unrs-resolver: true
+
+# Jangan pasang pakej yang baru terbit kurang 3 hari (perlindungan supply chain).
+minimumReleaseAge: 4320
